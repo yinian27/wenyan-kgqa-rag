@@ -31,7 +31,10 @@ EXAMPLES = [
 @app.route("/")
 def index():
     q = request.args.get("q", "")
-    return render_template("index.html", examples=EXAMPLES, tau=PIPE.tau, q=q)
+    m = request.args.get("m", "astar_calib")          # 便于分享「指定问句 + 指定方法」的直达链接
+    auto = request.args.get("auto", "1") != "0"        # auto=0 只回填问句、不自动推理（录屏/演示用）
+    return render_template("index.html", examples=EXAMPLES, tau=PIPE.tau,
+                           q=q, m=m, auto=auto)
 
 
 @app.route("/api/ask", methods=["POST"])

@@ -47,10 +47,10 @@
     <div class="row">
       <button onclick="ask()">析　解</button>
       <select id="method">
-        <option value="astar_calib">A* + 特征校准（本文）</option>
-        <option value="astar">A* + 原始分数</option>
-        <option value="mcts_calib">UCT-MCTS + 校准</option>
-        <option value="greedy1">一跳贪心检索</option>
+        <option value="astar_calib" {% if m=='astar_calib' %}selected{% endif %}>A* + 特征校准（本文）</option>
+        <option value="astar" {% if m=='astar' %}selected{% endif %}>A* + 原始分数</option>
+        <option value="mcts_calib" {% if m=='mcts_calib' %}selected{% endif %}>UCT-MCTS + 校准</option>
+        <option value="greedy1" {% if m=='greedy1' %}selected{% endif %}>一跳贪心检索</option>
       </select>
       <span class="meta" id="status"></span>
     </div>
@@ -123,6 +123,6 @@ async function ask(){
   t.innerHTML = '<tr><th>特征</th><th>取值</th></tr>' +
     Object.entries(d.feats).map(([k,v])=>`<tr><td>${k}</td><td>${Number(v).toFixed(3)}</td></tr>`).join('');
 }
-window.addEventListener("load",()=>{if(document.getElementById("q").value.trim())ask();});</script>
+window.addEventListener("load",()=>{if({{ 'true' if auto else 'false' }} && document.getElementById("q").value.trim())ask();});</script>
 </body>
 </html>

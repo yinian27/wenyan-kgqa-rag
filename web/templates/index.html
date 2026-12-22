@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>文言文知识图谱检索增强推理系统</title>
+<style>
+  :root{--ink:#1f2328;--muted:#6b7280;--line:#e5e7eb;--bg:#f7f5f0;--card:#fff;--accent:#8a5a2b;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:"Songti SC","SimSun","Noto Serif SC",serif;}
+  header{padding:28px 0 10px;text-align:center}
+  h1{margin:0;font-size:26px;letter-spacing:2px}
+  .sub{color:var(--muted);font-size:13px;margin-top:8px}
+  .wrap{max-width:880px;margin:0 auto;padding:16px 20px 60px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:18px;
+        box-shadow:0 1px 2px rgba(0,0,0,.03)}
+  textarea{width:100%;min-height:76px;border:1px solid var(--line);border-radius:8px;padding:12px;
+           font-size:16px;font-family:inherit;resize:vertical}
+  .row{display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap}
+  button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:10px 22px;font-size:15px;cursor:pointer}
+  button:hover{opacity:.9}
+  select{padding:8px 10px;border-radius:8px;border:1px solid var(--line);font-family:inherit}
+  .chip{display:inline-block;background:#f3efe7;border:1px solid #e2d8c8;color:#6b4a22;border-radius:999px;
+        padding:4px 12px;font-size:13px;margin:4px 6px 0 0;cursor:pointer}
+  .ans{font-size:19px;line-height:1.9}
+  .ans b{color:var(--accent)}
+  .bar{height:8px;background:#eee;border-radius:99px;overflow:hidden;width:220px}
+  .bar>i{display:block;height:100%;background:linear-gradient(90deg,#c79b62,#8a5a2b)}
+  .meta{color:var(--muted);font-size:13px;margin-top:8px}
+  .chain{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+  .node{background:#f8f6f1;border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:14px}
+  .edge{color:var(--accent);font-size:13px}
+  .refuse{color:#b45309;font-weight:600}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+  th,td{border-bottom:1px solid var(--line);padding:6px 4px;text-align:center}
+  th{color:var(--muted);font-weight:400}
+  .warn{font-size:12px;color:var(--muted);margin-top:14px;line-height:1.7}
+</style>
+</head>
+<body>
+<header>
+  <h1>文言文知识图谱检索增强推理系统</h1>
+  <div class="sub">A* / MCTS 路径搜索 &nbsp;·&nbsp; 候选级特征校准 &nbsp;·&nbsp; 证据约束生成（拒答阈值 τ={{ '%.2f'|format(tau) }}）</div>
+</header>
+<div class="wrap">
+  <div class="card">
+    <textarea id="q" placeholder="请输入文言问句，例如：李白所交者尝撰何文？">{{ q }}</textarea>
+    <div class="row">
+      <button onclick="ask()">析　解</button>
+      <select id="method">
+        <option value="astar_calib">A* + 特征校准（本文）</option>
+        <option value="astar">A* + 原始分数</option>
+        <option value="mcts_calib">UCT-MCTS + 校准</option>
+        <option value="greedy1">一跳贪心检索</option>
+      </select>
+      <span class="meta" id="status"></span>
+    </div>
+    <div class="row" id="examples">
+      {% for e in examples %}<span class="chip" onclick="fill(this)">{{ e }}</span>{% endfor %}
+    </div>
+  </div>
+
+  <div class="card" id="result" style="display:none">
+    <div class="ans" id="answer"></div>
+    <div class="row">
+      <div class="bar"><i id="confbar" style="width:0%"></i></div>
+      <span class="meta" id="conftext"></span>
+    </div>
+    <div class="meta" id="parseinfo"></div>
+    <div class="chain" id="chain"></div>
+    <div class="meta" id="searchinfo"></div>
+  </div>
+
+  <div class="card">
+    <div class="meta" style="margin:0 0 6px">模型特征（校准器输入，按重要性排序显示部分）</div>
+    <table id="feats"></table>
+    <div class="warn">
+      说明：系统只在知识图谱中存在可核验路径、且校准置信度不低于阈值时给出答案；否则显式拒答并提示"证据不足"，
+      以避免无依据的生成（幻觉）。答案中的每一条结论都可回溯到具体史料三元组。
+    </div>
+  </div>
+</div>
+
+<script>
+function fill(el){document.getElementById('q').value = el.textContent; ask();}
+async function ask(){
+  const q = document.getElementById('q').value.trim();
+  if(!q) return;
+  document.getElementById('status').textContent = '推理中…';
+  const r = await fetch('/api/ask', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({q:q, method: document.getElementById('method').value})});
+  const d = await r.json();
+  document.getElementById('status').textContent = '';
+  if(d.error){ alert(d.error); return; }
+  document.getElementById('result').style.display = 'block';
+  const ans = document.getElementById('answer');
+  if(d.pred){
+    ans.innerHTML = d.text;
+  }else{
+    ans.innerHTML = '<span class="refuse">证据不足，不敢妄答。</span>' +
+      '<div class="meta">图谱中未找到与问句关系链相符的证据路径，或校准置信度低于阈值 τ=' + d.tau.toFixed(2) + '，建议转人工复核。</div>';
+  }
+  document.getElementById('confbar').style.width = Math.round(d.conf*100) + '%';
+  document.getElementById('conftext').textContent = '置信度 ' + d.conf.toFixed(3) + '（阈值 ' + d.tau.toFixed(2) + '）';
+  document.getElementById('parseinfo').textContent =
+      '识别头实体：' + (d.head || '未识别') + '　|　关系触发：' + (d.rels.join('、') || '无') +
+      '　|　候选路径：' + d.n_cand + ' 条';
+  const chain = document.getElementById('chain');
+  chain.innerHTML = '';
+  if(d.path.length){
+    d.path.forEach((p,i)=>{
+      const n1 = document.createElement('span'); n1.className='node'; n1.textContent = i===0? d.head : d.path[i-1].t;
+      const e = document.createElement('span'); e.className='edge'; e.textContent = '—'+p.r+'→';
+      const n2 = document.createElement('span'); n2.className='node'; n2.textContent = p.t;
+      chain.append(n1, e, n2);
+    });
+    const s = document.createElement('span'); s.className='meta';
+    s.textContent = '　出处：' + (d.path[d.path.length-1].src || '—');
+    chain.append(s);
+  }
+  document.getElementById('searchinfo').textContent =
+      '搜索扩展数：' + d.expanded + '　|　耗时：' + d.ms.toFixed(2) + ' ms';
+  const t = document.getElementById('feats');
+  t.innerHTML = '<tr><th>特征</th><th>取值</th></tr>' +
+    Object.entries(d.feats).map(([k,v])=>`<tr><td>${k}</td><td>${Number(v).toFixed(3)}</td></tr>`).join('');
+}
+window.addEventListener("load",()=>{if(document.getElementById("q").value.trim())ask();});</script>
+</body>
+</html>

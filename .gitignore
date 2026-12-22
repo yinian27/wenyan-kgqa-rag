@@ -1,0 +1,26 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# ---- 运行与导出产物 ----
+*.log
+paper_preview.pdf
+~$*.docx
+*.tmp
+
+# ---- 系统 ----
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- 编辑器 ----
+.vscode/
+.idea/
+
+# ---- 临时实验文件 ----
+results/_tmp*
+figures/_crop.png

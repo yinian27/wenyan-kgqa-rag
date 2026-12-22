@@ -1,17 +1,31 @@
 # -*- coding: utf-8 -*-
-"""把真实系统界面截图合成为 56 秒 DEMO 视频（1920x1080 / 30fps / 无配音，纯字幕）。
+"""把真实系统界面截图 + 中文旁白合成为 55 秒 DEMO 视频（1920x1080 / 30fps）。
 
-前置：先启动 web/app.py，再用无头 Edge 截图到 D:\\豆包\\_shot（见 README 的「DEMO 录制」一节）。
-输出：D:\\豆包\\202425310101_陈培润_DEMO.mp4
+前置：
+  1. 启动 web/app.py，用无头 Edge 把各状态截图到 D:\\豆包\\_shot
+     （见 DEMO视频分镜脚本.md 的「重录流程」）
+  2. 六段旁白 wav 放在 D:\\豆包\\_audio\\seg1..seg6.wav
+输出：
+  D:\\豆包\\202425310101_陈培润_DEMO.mp4（含旁白音轨）
+时间线由旁白时长自动推算，改旁白即可自动对齐画面。
 """
 import os
+import subprocess
+import wave
 import numpy as np
 import imageio.v2 as imageio
+import imageio_ffmpeg
 from PIL import Image, ImageDraw, ImageFont
 
 SHOT = r"D:\豆包\_shot"
+AUD = r"D:\豆包\_audio"
 OUT = r"D:\豆包\202425310101_陈培润_DEMO.mp4"
+TMP = os.path.join(AUD, "_proc")
 W, H, FPS = 1920, 1080, 30
+SPEED = 1.22          # 旁白加速比（1.22 倍，约 5 字/秒，听感自然）
+GAP = 0.35            # 段间停顿
+
+FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 
 F_TITLE = r"C:\Windows\Fonts\simhei.ttf"
 F_BODY = r"C:\Windows\Fonts\simsun.ttc"
@@ -21,6 +35,44 @@ f_sub = ImageFont.truetype(F_BODY, 38)
 f_small = ImageFont.truetype(F_BODY, 30)
 
 
+# ---------------- 旁白：变速 + 拼接 ----------------
+def prep_audio():
+    os.makedirs(TMP, exist_ok=True)
+    durs = []
+    for i in range(1, 7):
+        src = os.path.join(AUD, f"seg{i}.wav")
+        dst = os.path.join(TMP, f"seg{i}.wav")
+        subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-i", src,
+                        "-filter:a", f"atempo={SPEED}", "-ar", "44100", dst], check=True)
+        with wave.open(dst) as w:
+            durs.append(w.getnframes() / w.getframerate())
+    return durs
+
+
+def build_narration(durs, starts, total):
+    """把 6 段旁白按 starts 放到绝对时间轴上，输出整条音轨。"""
+    sr, ch = 44100, 2
+    buf = np.zeros((int(total * sr) + sr, ch), dtype=np.int16)
+    for i, (d, st) in enumerate(zip(durs, starts), start=1):
+        with wave.open(os.path.join(TMP, f"seg{i}.wav")) as w:
+            assert w.getframerate() == sr
+            data = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+            data = data.reshape(-1, w.getnchannels())
+            if data.shape[1] == 1:
+                data = np.repeat(data, 2, axis=1)
+        a = int(st * sr)
+        b = min(len(buf), a + len(data))
+        buf[a:b] += data[:b - a]
+    fn = os.path.join(AUD, "narration.wav")
+    with wave.open(fn, "w") as w:
+        w.setnchannels(ch)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(buf.astype(np.int16).tobytes())
+    return fn
+
+
+# ---------------- 截图 ----------------
 def load(name):
     return Image.open(os.path.join(SHOT, name)).convert("RGB")
 
@@ -29,7 +81,6 @@ SH = {n[:-4]: load(n) for n in os.listdir(SHOT) if n.endswith(".png")}
 
 
 def view(name, off=0):
-    """从高截图里取 1080 高的视窗，off 为纵向滚动偏移。"""
     img = SH[name]
     off = int(max(0, min(off, img.height - H)))
     return img.crop((0, off, W, off + H))
@@ -52,8 +103,7 @@ def cursor(draw, x, y, pressed=False):
 def subtitle(draw, lines, alpha=255):
     pad, gap = 26, 12
     hs = [draw.textbbox((0, 0), t, font=f_sub)[3] for t in lines]
-    total = sum(hs) + gap * (len(lines) - 1)
-    y0 = H - 46 - total
+    y0 = H - 46 - (sum(hs) + gap * (len(lines) - 1))
     for i, t in enumerate(lines):
         w = draw.textbbox((0, 0), t, font=f_sub)[2]
         x = (W - w) // 2
@@ -70,15 +120,13 @@ def dim(img, k):
 
 
 def card(img, t, t0, t1):
-    """居中的半透明信息卡淡入淡出。"""
     a = ease((t - t0) / 0.6) * ease((t1 - t) / 0.6)
     if a <= 0:
         return img
     base = dim(img, 0.62 * a).convert("RGBA")
     ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
-    d.rounded_rectangle([210, 300, W - 210, 760], radius=22,
-                        fill=(16, 18, 22, int(250 * a)))
+    d.rounded_rectangle([210, 300, W - 210, 760], radius=22, fill=(16, 18, 22, int(250 * a)))
     d.text((W // 2, 380), "面向低资源语言的可信检索增强推理系统", font=f_title,
            fill=(255, 255, 255, int(255 * a)), anchor="mm")
     d.text((W // 2, 460), "—— 文言知识图谱上的 A*/MCTS 路径搜索与特征校准", font=f_title2,
@@ -92,79 +140,96 @@ def card(img, t, t0, t1):
     return Image.alpha_composite(base, ov).convert("RGB")
 
 
-# ---------------- 时间线 ----------------
-T_TYPE = [5.0, 12.6]        # 逐字输入
-T_CLICK = [12.6, 13.4]
-T_ASTAR = [13.4, 22.4]
-T_GREEDY = [22.4, 31.6]
-T_REJECT = [31.6, 41.6]
-T_TABLE = [41.6, 50.6]
-T_END = [50.6, 56.4]
-DUR = T_END[1]
-
 TYPE_IMGS = ["10_type1", "10_type2", "10_type3", "10_type4", "10_type5", "10_type6",
              "10_type7", "11_typefull"]
 REJ_IMGS = ["20_reject1", "20_reject2", "20_reject3"]
 
+# 由 build_timeline() 填充
+T = {}
+
+
+def build_timeline(durs):
+    d1, d2, d3, d4, d5, d6 = durs
+    click = 0.85
+    seq = [
+        ("title", d1 + GAP),
+        ("type", d2 + GAP),
+        ("click", click),
+        ("astar", d3 + GAP + 0.2),
+        ("greedy", d4 + GAP),
+        ("reject", d5 + GAP),
+        ("table", d6 * 0.70 + 0.4),
+        ("end", d6 * 0.30 + 1.2),
+    ]
+    t = 0.0
+    for name, dur in seq:
+        T[name] = (t, t + dur)
+        t += dur
+    T["dur"] = t
+    starts = [T["title"][0] + 0.25, T["type"][0] + 0.1, T["astar"][0] + 0.15,
+              T["greedy"][0] + 0.15, T["reject"][0] + 0.15, T["table"][0] + 0.1]
+    return starts
+
 
 def render(t):
-    """返回 t 时刻的画面（含光标、点击反馈、字幕）。"""
     # --- 1 标题 ---
-    if t < T_TYPE[0]:
-        img = SH["01_home"].copy()
-        img = card(img, t, 0.2, T_TYPE[0] - 0.1)
+    if t < T["type"][0]:
+        t0, t1 = T["title"]
+        img = card(SH["01_home"].copy(), t, t0 + 0.2, t1 - 0.05)
         d = ImageDraw.Draw(img, "RGBA")
         subtitle(d, ["用真实运行的系统，演示三跳推理、模式对比与拒答"])
         return img
 
     # --- 2 逐字输入 ---
-    if t < T_CLICK[0]:
-        k = (t - T_TYPE[0]) / (T_TYPE[1] - T_TYPE[0])
+    if t < T["click"][0]:
+        t0, t1 = T["type"]
+        k = (t - t0) / (t1 - t0)
         idx = min(len(TYPE_IMGS) - 1, int(k * len(TYPE_IMGS)))
         img = SH[TYPE_IMGS[idx]].copy()
         d = ImageDraw.Draw(img, "RGBA")
         subtitle(d, ["输入文言问句：山谷之师所佐之国，其京邑何处？",
-                     "（别名「山谷」= 黄庭坚；疑问词「何处」→ 答案类型要求「地点」）"])
-        n = [7, 15, 45, 75, 105, 150, 195, 260][idx]
-        cursor(d, 400 + n, 200)
+                     "别名「山谷」= 黄庭坚；疑问词「何处」→ 答案类型要求「地点」"])
+        cursor(d, 400 + [7, 15, 45, 75, 105, 150, 195, 260][idx], 200)
         return img
 
     # --- 3 点击「解析」 ---
-    if t < T_ASTAR[0]:
-        k = ease((t - T_CLICK[0]) / (T_CLICK[1] - T_CLICK[0]))
+    if t < T["click"][1]:
+        t0, t1 = T["click"]
+        k = ease((t - t0) / (t1 - t0))
         img = SH["11_typefull"].copy()
         d = ImageDraw.Draw(img, "RGBA")
         subtitle(d, ["点「解析」：A* 在图上搜路径，校准器给出置信度"])
-        x = 640 + (415 - 640) * k
-        y = 200 + (348 - 200) * k
-        cursor(d, x, y, pressed=(t - T_CLICK[0]) > 0.55)
+        cursor(d, 640 + (415 - 640) * k, 200 + (348 - 200) * k, pressed=(t - t0) > 0.5)
         return img
 
     # --- 4 A* 三跳结果 ---
-    if t < T_ASTAR[1]:
-        k = (t - T_ASTAR[0]) / (T_ASTAR[1] - T_ASTAR[0])
-        off = 420 * ease(min(1, k * 3)) if k < 0.45 else 420 * ease(max(0, (1 - k) / 0.2))
+    if t < T["astar"][1]:
+        t0, t1 = T["astar"]
+        k = (t - t0) / (t1 - t0)
+        off = 420 * ease(min(1, k * 3)) if k < 0.5 else 420 * ease(max(0, (1 - k) / 0.15))
         img = view("04_astar", off)
         d = ImageDraw.Draw(img, "RGBA")
         subtitle(d, ["三跳推理：黄庭坚 —师承→ 苏轼 —仕于→ 宋 —都于→ 开封",
-                     "关系集｛师承·仕于·都于｝｜置信度 0.932（τ=0.50）｜出处《读史方舆纪要》"])
+                     "置信度 0.932（τ=0.50）｜出处《读史方舆纪要》｜A* 扩展 6 个状态"])
         cursor(d, 1250, 560 - off * 0.3)
         return img
 
     # --- 5 一跳贪心对照 ---
-    if t < T_GREEDY[1]:
-        k = (t - T_GREEDY[0]) / (T_GREEDY[1] - T_GREEDY[0])
+    if t < T["greedy"][1]:
+        t0, t1 = T["greedy"]
+        k = (t - t0) / (t1 - t0)
         off = 300 * ease(min(1, k * 2.5))
         img = view("05_greedy", off)
         d = ImageDraw.Draw(img, "RGBA")
-        subtitle(d, ["同一问句换成「一跳贪心检索」：只走第一跳，把「师承」终点苏轼当成答案",
-                     "而且置信度还标到 1.000 —— 多跳搜索 + 校准，才是幻觉率 35%→0.2% 的分水岭"])
+        subtitle(d, ["同一问句换成「一跳贪心检索」：只走第一跳，答案变成苏轼",
+                     "置信度还标到 1.000 —— 多跳搜索 + 校准，才是幻觉率 35%→0.2% 的分水岭"])
         cursor(d, 780, 640 - off * 0.3)
         return img
 
     # --- 6 正确拒答 ---
-    if t < T_REJECT[1]:
-        local = t - T_REJECT[0]
+    if t < T["reject"][1]:
+        t0, t1 = T["reject"]
+        local = t - t0
         if local < 1.8:
             idx = min(2, int(local / 0.6))
             img = SH[REJ_IMGS[idx]].copy()
@@ -174,53 +239,60 @@ def render(t):
             return img
         img = view("06_reject")
         d = ImageDraw.Draw(img, "RGBA")
-        subtitle(d, ["证据不足，不敢妄答 —— 图谱里曹雪芹只有「著《红楼梦》」与籍贯两条边",
+        subtitle(d, ["证据不足，不敢妄答：图谱里曹雪芹只有「著《红楼梦》」与籍贯两条边",
                      "系统不猜，说明缺哪条关系并要求人工复核；闭卷生成同类问题幻觉率 86.56%"])
         cursor(d, 900, 470)
         return img
 
     # --- 7 校准特征表 ---
-    if t < T_TABLE[1]:
-        k = (t - T_TABLE[0]) / (T_TABLE[1] - T_TABLE[0])
+    if t < T["table"][1]:
+        t0, t1 = T["table"]
+        k = (t - t0) / (t1 - t0)
         off = 300 + 240 * ease(k)
         img = view("04_astar", off)
         d = ImageDraw.Draw(img, "RGBA")
-        subtitle(d, ["9 维路径特征（奖励、跳数、关系相似度、实体链接置信度…）经逻辑回归校准 → P(答案正确)",
-                     "阈值 τ=0.50；测试集 476+100 条：准确率 99.79%｜拒答率 99%｜幻觉率 0.21%｜ECE 0.161"])
+        subtitle(d, ["9 维路径特征经逻辑回归校准 → P(答案正确)，阈值 τ=0.50",
+                     "测试集 476+100 条：准确率 99.79%｜拒答率 99%｜幻觉率 0.21%｜ECE 0.161"])
         cursor(d, 1150, 700)
         return img
 
     # --- 8 结尾 ---
-    img = SH["01_home"].copy()
-    img = card(img, t, T_END[0] + 0.1, DUR + 1)
+    t0, t1 = T["end"]
+    img = card(SH["01_home"].copy(), t, t0 + 0.1, T["dur"] + 1)
     d = ImageDraw.Draw(img, "RGBA")
     subtitle(d, ["代码、数据、实验脚本与论文图表全部开源，一键复现"])
     return img
 
 
 def main():
-    n = int(DUR * FPS)
-    writer = imageio.get_writer(OUT, fps=FPS, codec="libx264", quality=8,
+    durs = prep_audio()
+    starts = build_timeline(durs)
+    total = T["dur"]
+    print("配音时长", [round(x, 2) for x in durs], "视频总长", round(total, 2))
+    silent = os.path.join(AUD, "video_silent.mp4")
+    n = int(total * FPS)
+    writer = imageio.get_writer(silent, fps=FPS, codec="libx264", quality=8,
                                 pixelformat="yuv420p", macro_block_size=None)
     prev = None
+    cuts = [T["type"][0], T["click"][0], T["click"][1], T["astar"][1],
+            T["greedy"][1], T["reject"][1], T["table"][1]]
     for i in range(n):
         t = i / FPS
         img = render(t)
-        if prev is not None:
-            # 场景切换时 0.25s 交叉淡入
-            a = diff = None
-            if abs(t - T_TYPE[0]) < 0.25 or abs(t - T_CLICK[0]) < 0.25 or \
-               abs(t - T_ASTAR[0]) < 0.25 or abs(t - T_GREEDY[0]) < 0.25 or \
-               abs(t - T_REJECT[0]) < 0.25 or abs(t - T_TABLE[0]) < 0.25 or \
-               abs(t - T_END[0]) < 0.25:
-                a = np.asarray(prev).astype(np.float32) * 0.5 + np.asarray(img).astype(np.float32) * 0.5
-                img = Image.fromarray(a.astype(np.uint8))
+        if prev is not None and any(abs(t - c) < 0.25 for c in cuts):
+            a = np.asarray(prev).astype(np.float32) * 0.5 + np.asarray(img).astype(np.float32) * 0.5
+            img = Image.fromarray(a.astype(np.uint8))
         writer.append_data(np.asarray(img))
         prev = img
-        if i % 150 == 0:
-            print(f"  {i}/{n} frames")
+        if i % 300 == 0:
+            print(f"  {i}/{n}")
     writer.close()
-    print("saved:", OUT)
+
+    narr = build_narration(durs, starts, total)
+    subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-i", silent, "-i", narr,
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
+                    "-shortest", OUT], check=True)
+    print("saved:", OUT, round(total, 2), "s")
 
 
 if __name__ == "__main__":

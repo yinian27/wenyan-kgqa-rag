@@ -146,7 +146,7 @@ def edit_cover():
         10: "姓    名:       陈培润 ",
         11: "学    号:       202425310101 ",
         12: "指导教师:      王美华    职称   副教授 ",
-        13: "Github网址：  https://github.com/（待填）/wenyan-kgqa-rag ",
+        13: "Github网址：  https://github.com/yinian27/wenyan-kgqa-rag ",
         14: "拟投期刊：     无（按模板格式排版） ",
         15: "提交日期：    2027 年 1 月 4 日 ",
     }
@@ -568,7 +568,7 @@ for i, r in enumerate(refs, 1):
 p = doc.add_paragraph()
 p.paragraph_format.space_before = Pt(10)
 p.paragraph_format.line_spacing = 1.5
-r = p.add_run("项目源代码：https://github.com/（此处填你的仓库）/wenyan-kgqa-rag")
+r = p.add_run("项目源代码：https://github.com/yinian27/wenyan-kgqa-rag")
 set_run(r, 9.5, True)
 
 doc.save(OUT)
